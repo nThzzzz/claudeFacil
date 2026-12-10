@@ -18,7 +18,7 @@ O Claude Code continua rodando de verdade dentro do app (num terminal embutido).
    irm https://claude.ai/install.ps1 | iex
    ```
    Depois rode `claude` uma vez para fazer o login.
-2. Baixe o instalador `Claude.Facil_x.y.z_x64-setup.exe` na página de [Releases](../../releases/latest) e dê dois cliques nele.
+2. Dê dois cliques no instalador `Claude Facil_x.y.z_x64-setup.exe` (veja abaixo como gerar). Ele instala só para o usuário atual, sem pedir senha de administrador.
 3. Abra o **Claude Fácil** pelo menu Iniciar.
 
 ## Como funciona por dentro
@@ -50,16 +50,16 @@ npm run tauri dev      # abre o app em modo de desenvolvimento
 npm run tauri build    # gera o instalador em src-tauri/target/release/bundle/nsis/
 ```
 
-### Publicar uma versão nova
+### Gerar o instalador
 
-Mude a versão em `src-tauri/tauri.conf.json` (e no `package.json`), depois:
+Tudo é feito localmente, sem servidor:
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+npm run tauri build
 ```
 
-O GitHub Actions compila o instalador e cria a Release sozinho.
+O instalador fica em `src-tauri/target/release/bundle/nsis/Claude Facil_<versão>_x64-setup.exe` (~1,3 MB).
+Para uma versão nova, mude o número em `src-tauri/tauri.conf.json` e no `package.json` antes de gerar.
 
 ## Ideias para depois
 
