@@ -93,39 +93,140 @@ pub fn list_dir(path: String) -> Result<Vec<Entry>, String> {
 
 /// Copia arquivos/pastas para `dest`. Se já existir um com o mesmo nome,
 /// cria "nome (2).ext" em vez de sobrescrever. Devolve os nomes finais.
+/// Com `duplicate`, copiar para a mesma pasta cria uma cópia (Ctrl+C / Ctrl+V);
+/// sem ele, soltar um arquivo na pasta onde ele já está não faz nada.
 #[tauri::command(async)]
-pub fn copy_into(paths: Vec<String>, dest: String) -> Result<Vec<String>, String> {
+pub fn copy_into(paths: Vec<String>, dest: String, duplicate: Option<bool>) -> Result<Vec<String>, String> {
+    let mode = if duplicate.unwrap_or(false) { Mode::Duplicate } else { Mode::Copy };
+    Ok(transfer(paths, &dest, mode)?
+        .iter()
+        .map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string())
+        .collect())
+}
+
+/// Move arquivos/pastas para `dest` (sem sobrescrever). Devolve os caminhos novos.
+#[tauri::command(async)]
+pub fn move_into(paths: Vec<String>, dest: String) -> Result<Vec<String>, String> {
+    Ok(transfer(paths, &dest, Mode::Move)?
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Copy,
+    Duplicate,
+    Move,
+}
+
+fn transfer(paths: Vec<String>, dest: &str, mode: Mode) -> Result<Vec<PathBuf>, String> {
     let dest = PathBuf::from(dest);
     if !dest.is_dir() {
         return Err("A pasta de destino não existe mais.".into());
     }
     let dest_real = fs::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
-    let mut copied = Vec::new();
+    let verb = if mode == Mode::Move { "mover" } else { "copiar" };
+    let mut done = Vec::new();
 
     for p in paths {
         let src = PathBuf::from(&p);
         let Some(name) = src.file_name() else { continue };
-        let src_real = fs::canonicalize(&src).map_err(|e| format!("Não achei \"{p}\": {e}"))?;
+        let shown = name.to_string_lossy();
+        let src_real = fs::canonicalize(&src).map_err(|_| format!("Não achei \"{shown}\". Ele pode ter sido apagado ou movido."))?;
 
-        // Já está nesta pasta: nada a fazer.
-        if src_real.parent() == Some(dest_real.as_path()) {
-            copied.push(name.to_string_lossy().to_string());
+        // Já está nesta pasta: nada a fazer (a não ser que seja para duplicar).
+        if src_real.parent() == Some(dest_real.as_path()) && mode != Mode::Duplicate {
+            done.push(src.clone());
             continue;
         }
         if src_real.is_dir() && dest_real.starts_with(&src_real) {
-            return Err("Não dá para copiar uma pasta para dentro dela mesma.".into());
+            return Err(format!("Não dá para {verb} uma pasta para dentro dela mesma."));
         }
 
         let target = unique_target(&dest, name);
-        let result = if src_real.is_dir() {
-            copy_dir(&src_real, &target)
-        } else {
-            fs::copy(&src_real, &target).map(|_| ())
+        let result = match mode {
+            Mode::Move => move_path(&src_real, &target),
+            _ if src_real.is_dir() => copy_dir(&src_real, &target),
+            _ => fs::copy(&src_real, &target).map(|_| ()),
         };
-        result.map_err(|e| format!("Erro ao copiar \"{}\": {e}", name.to_string_lossy()))?;
-        copied.push(target.file_name().unwrap_or(name).to_string_lossy().to_string());
+        result.map_err(|e| format!("Não consegui {verb} \"{shown}\": {}", friendly(&e)))?;
+        done.push(target);
     }
-    Ok(copied)
+    Ok(done)
+}
+
+/// Renomear é instantâneo; entre discos diferentes (ex.: pendrive) copia e apaga a original.
+fn move_path(src: &Path, target: &Path) -> io::Result<()> {
+    match fs::rename(src, target) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices || e.raw_os_error() == Some(17) => {
+            if src.is_dir() {
+                copy_dir(src, target)?;
+                fs::remove_dir_all(src)
+            } else {
+                fs::copy(src, target)?;
+                fs::remove_file(src)
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Erros comuns do Windows explicados de um jeito simples.
+fn friendly(e: &io::Error) -> String {
+    match e.raw_os_error() {
+        Some(5) => "o Windows não deu permissão.".into(),
+        Some(32) | Some(33) => "ele está aberto em outro programa. Feche o programa e tente de novo.".into(),
+        Some(112) => "o disco está cheio.".into(),
+        _ => e.to_string(),
+    }
+}
+
+/// Renomeia um arquivo ou pasta. Devolve o caminho novo.
+#[tauri::command(async)]
+pub fn rename_path(path: String, new_name: String) -> Result<String, String> {
+    let new_name = new_name.trim();
+    validate_name(new_name)?;
+    let src = PathBuf::from(&path);
+    let parent = src.parent().ok_or("Não dá para renomear isso.")?;
+    let target = parent.join(new_name);
+    let old_name = src.file_name().unwrap_or_default().to_string_lossy();
+    if old_name == new_name {
+        return Ok(path);
+    }
+    // Mudar só maiúsculas/minúsculas é permitido; outro nome igual, não.
+    let only_case = old_name.to_lowercase() == new_name.to_lowercase();
+    if target.exists() && !only_case {
+        return Err(format!("Já existe um arquivo ou pasta chamado \"{new_name}\" aqui."));
+    }
+    fs::rename(&src, &target).map_err(|e| format!("Não consegui renomear: {}", friendly(&e)))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+/// Manda para a Lixeira (dá para recuperar depois).
+#[tauri::command(async)]
+pub fn trash_paths(paths: Vec<String>) -> Result<(), String> {
+    trash::delete_all(&paths).map_err(|e| format!("Não consegui mandar para a Lixeira: {e}"))
+}
+
+/// Abre o Explorador com o arquivo/pasta já selecionado.
+#[tauri::command]
+pub fn reveal_path(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{path}\""))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Não consegui abrir o Explorador: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let parent = Path::new(&path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or(path);
+        open_path(parent)
+    }
 }
 
 fn unique_target(dir: &Path, name: &OsStr) -> PathBuf {
@@ -180,7 +281,7 @@ pub fn create_dir(parent: String, name: String) -> Result<String, String> {
 /// Regras de nome do Windows, com mensagens fáceis de entender.
 fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty() {
-        return Err("Escreva um nome para a pasta.".into());
+        return Err("Escreva um nome.".into());
     }
     if let Some(c) = name.chars().find(|c| r#"<>:"/\|?*"#.contains(*c) || c.is_control()) {
         return Err(format!("O nome não pode ter o caractere  {c}  — tente outro."));
@@ -237,13 +338,13 @@ mod tests {
             src.join("nota fiscal.pdf").to_string_lossy().to_string(),
             src.join("sub").to_string_lossy().to_string(),
         ];
-        let names = copy_into(paths, dst.to_string_lossy().to_string()).unwrap();
+        let names = copy_into(paths, dst.to_string_lossy().to_string(), None).unwrap();
         assert_eq!(names, vec!["nota fiscal (2).pdf", "sub"]);
         assert_eq!(fs::read(dst.join("nota fiscal.pdf")).unwrap(), b"antigo");
         assert!(dst.join("sub").join("a.txt").is_file());
 
         // Pasta para dentro dela mesma é recusada.
-        let err = copy_into(vec![base.to_string_lossy().to_string()], dst.to_string_lossy().to_string());
+        let err = copy_into(vec![base.to_string_lossy().to_string()], dst.to_string_lossy().to_string(), None);
         assert!(err.is_err());
         fs::remove_dir_all(&base).ok();
     }
@@ -266,5 +367,48 @@ mod tests {
         assert!(create_dir(parent.clone(), "Contas 2026".into()).is_ok());
         assert!(create_dir(parent, "COMPRAS".into()).is_ok()); // parece COMx, mas não é
         fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn move_duplica_e_renomeia() {
+        let base = std::env::temp_dir().join("claude-facil-test-move");
+        let _ = fs::remove_dir_all(&base);
+        let (a, b) = (base.join("a"), base.join("b"));
+        fs::create_dir_all(a.join("fotos")).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        fs::write(a.join("carta.txt"), b"oi").unwrap();
+        fs::write(b.join("carta.txt"), b"outra").unwrap();
+        let s = |p: &Path| p.to_string_lossy().to_string();
+
+        // Mover: sem sobrescrever, a original some.
+        let moved = move_into(vec![s(&a.join("carta.txt")), s(&a.join("fotos"))], s(&b)).unwrap();
+        assert!(moved[0].ends_with("carta (2).txt"));
+        assert!(!a.join("carta.txt").exists() && !a.join("fotos").exists());
+        assert!(b.join("fotos").is_dir());
+        assert_eq!(fs::read(b.join("carta.txt")).unwrap(), b"outra");
+
+        // Pasta para dentro dela mesma: recusado.
+        assert!(move_into(vec![s(&b)], s(&b.join("fotos"))).is_err());
+
+        // Copiar para a mesma pasta: só duplica se pedir.
+        assert_eq!(copy_into(vec![s(&b.join("carta.txt"))], s(&b), None).unwrap(), vec!["carta.txt"]);
+        assert_eq!(copy_into(vec![s(&b.join("carta.txt"))], s(&b), Some(true)).unwrap(), vec!["carta (3).txt"]);
+
+        // Renomear.
+        let novo = rename_path(s(&b.join("carta.txt")), "Carta da Vó.txt".into()).unwrap();
+        assert!(Path::new(&novo).is_file());
+        assert!(rename_path(novo.clone(), "carta (2).txt".into()).is_err()); // já existe
+        assert!(rename_path(novo.clone(), "a?b".into()).is_err());
+        let so_caixa = rename_path(novo, "CARTA DA VÓ.txt".into()).unwrap(); // só maiúsculas
+        assert!(so_caixa.ends_with("CARTA DA VÓ.txt"));
+        fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn manda_para_a_lixeira() {
+        let f = std::env::temp_dir().join("claude-facil-teste-lixeira.txt");
+        fs::write(&f, b"x").unwrap();
+        trash_paths(vec![f.to_string_lossy().to_string()]).unwrap();
+        assert!(!f.exists());
     }
 }

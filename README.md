@@ -5,6 +5,8 @@ Um jeito simples, **por cliques**, de usar o [Claude Code](https://docs.claude.c
 - 📁 **Pastas na lateral**: suas pastas e as pastas onde você já conversou com o Claude.
 - 💬 **Conversas recentes**: clique numa conversa antiga para continuar de onde parou.
 - ▶ **Iniciar Claude Code**: escolha a pasta e clique em um botão. Não precisa digitar nenhum comando.
+- 🗂️ **Gerenciador de arquivos** (botão direito, como no Windows Explorer): nova pasta, renomear, recortar/copiar/colar, mover para…, copiar para…, mostrar no Explorador e apagar (vai para a **Lixeira**, dá para recuperar). Atalhos: Delete, F2, Ctrl+X/C/V/A, Ctrl+Shift+N, Enter, Backspace.
+- 🖱️ **Arrastar dentro do app**: solte um arquivo em cima de uma pasta (na grade, na barra lateral ou no ⬆) para movê-lo; segurando **Ctrl**, copia.
 - 📥 **Arrastar e soltar**: arraste um arquivo de outra pasta para cima da janela e ele é copiado para a pasta escolhida. Se uma conversa estiver aberta, o nome do arquivo já entra na mensagem.
 - 🔘 **Botões grandes**: ✔ Confirmar, ▲▼ para escolher opções, ■ Parar, 📎 Anexar arquivo, 🧹 Nova conversa, A−/A+ para o tamanho da letra.
 - ✍️ **Caixa de mensagem**: escreva com calma, use acentos, aperte Enter para enviar.
@@ -31,12 +33,13 @@ O Claude Code continua rodando de verdade dentro do app (num terminal embutido).
 
 ```
 src/                 interface (HTML/CSS/JS, sem framework)
-  main.js            barra lateral, tela da pasta, abas, arrastar e soltar
+  main.js            barra lateral, tela da pasta, abas, arrastar do Explorer
+  filemanager.js     seleção, menu do botão direito, arrastar para mover, atalhos
   terminal.js        aba de conversa: xterm.js + botões + caixa de mensagem
   ui.js              utilitários
 src-tauri/src/
   sessions.rs        lê as conversas salvas do Claude Code
-  files.rs           lista pastas, copia arquivos, abre no Explorador
+  files.rs           listar, criar, copiar, mover, renomear, Lixeira, Explorador
   pty.rs             roda o `claude` num pseudo-terminal e repassa a saída
 ```
 

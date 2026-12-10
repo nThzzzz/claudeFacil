@@ -27,9 +27,10 @@ export function toast(message, isError = false) {
  * Janelinha que pede um texto. `onSubmit(valor)` devolve uma mensagem de erro
  * (a janela continua aberta mostrando o erro) ou nada (a janela fecha).
  */
-export function askText({ title, placeholder = "", confirmLabel = "OK", onSubmit }) {
+export function askText({ title, placeholder = "", value = "", selectStem = false, confirmLabel = "OK", onSubmit }) {
   return new Promise((resolve) => {
     const input = h("input", { type: "text", placeholder, spellcheck: "false" });
+    input.value = value;
     const error = h("div", { class: "modal-error", hidden: true });
     const ok = h("button", { class: "primary", type: "submit" }, confirmLabel);
     const cancel = h("button", { class: "secondary", type: "button" }, "Cancelar");
@@ -74,7 +75,108 @@ export function askText({ title, placeholder = "", confirmLabel = "OK", onSubmit
     document.addEventListener("keydown", onKey, true);
     document.body.append(backdrop);
     input.focus();
+    // Ao renomear, seleciona só o nome (sem a extensão), como no Windows.
+    const dot = value.lastIndexOf(".");
+    input.setSelectionRange(0, selectStem && dot > 0 ? dot : value.length);
   });
+}
+
+/** Pergunta "tem certeza?". Resolve true/false. */
+export function confirmBox({ title, message, confirmLabel = "OK", danger = false }) {
+  return new Promise((resolve) => {
+    const close = (result) => {
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey, true);
+      resolve(result);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") close(false);
+    };
+    const ok = h("button", { class: danger ? "primary danger" : "primary", onclick: () => close(true) }, confirmLabel);
+    const box = h(
+      "div",
+      { class: "modal" },
+      h("h2", {}, title),
+      message && h("p", { class: "modal-text" }, message),
+      h("div", { class: "modal-actions" }, h("button", { class: "secondary", onclick: () => close(false) }, "Cancelar"), ok),
+    );
+    const backdrop = h("div", { class: "modal-backdrop" }, box);
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) close(false);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(backdrop);
+    ok.focus();
+  });
+}
+
+export const isModalOpen = () => !!document.querySelector(".modal-backdrop");
+
+let closeMenu = null;
+
+/**
+ * Menu do botão direito. `items`: { icon, label, hint, danger, action } ou "-" (separador).
+ * Itens falsos (null/false) são ignorados, para facilitar itens condicionais.
+ */
+export function showMenu(x, y, items) {
+  closeMenu?.();
+  const list = items.filter(Boolean).filter((it, i, arr) => {
+    if (it !== "-") return true;
+    const prev = arr[i - 1];
+    return i > 0 && i < arr.length - 1 && prev !== "-"; // sem separadores sobrando
+  });
+  const menu = h(
+    "div",
+    { class: "ctx-menu", role: "menu" },
+    ...list.map((it) =>
+      it === "-"
+        ? h("div", { class: "ctx-sep" })
+        : h(
+            "button",
+            {
+              class: `ctx-item${it.danger ? " danger" : ""}`,
+              onclick: () => {
+                close();
+                it.action();
+              },
+            },
+            h("span", { class: "ctx-icon" }, it.icon || ""),
+            h("span", { class: "ctx-label" }, it.label),
+            it.hint && h("span", { class: "ctx-hint" }, it.hint),
+          ),
+    ),
+  );
+  const close = () => {
+    menu.remove();
+    window.removeEventListener("mousedown", outside, true);
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", close);
+    window.removeEventListener("resize", close);
+    closeMenu = null;
+  };
+  const outside = (e) => {
+    if (!menu.contains(e.target)) close();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+    }
+  };
+  document.body.append(menu);
+  // Mantém o menu dentro da janela.
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, window.innerWidth - r.width - 6)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - r.height - 6)}px`;
+  window.addEventListener("mousedown", outside, true);
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", close);
+  window.addEventListener("resize", close);
+  closeMenu = close;
+}
+
+export function joinPath(dir, name) {
+  return dir.replace(/[\\/]+$/, "") + "\\" + name;
 }
 
 /** Nome de arquivo pronto para colocar na mensagem (aspas se tiver espaço). */
@@ -100,6 +202,12 @@ export function parentDir(path) {
 export function samePath(a, b) {
   const norm = (p) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
   return norm(a) === norm(b);
+}
+
+/** `child` está dentro de `parent` (em qualquer nível)? */
+export function isInside(child, parent) {
+  const norm = (p) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+  return norm(child).startsWith(norm(parent) + "\\");
 }
 
 export function friendlyDate(ms) {

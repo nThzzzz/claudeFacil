@@ -3,7 +3,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 import { ClaudeTab } from "./terminal.js";
-import { h, toast, askText, baseName, parentDir, samePath, friendlyDate, fileIcon } from "./ui.js";
+import { createFileManager } from "./filemanager.js";
+import { h, toast, showMenu, baseName, parentDir, samePath, isInside, friendlyDate } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,6 +25,17 @@ function save() {
   localStorage.setItem("favorites", JSON.stringify(state.favorites));
   localStorage.setItem("hiddenFolders", JSON.stringify(state.hidden));
 }
+
+const files = createFileManager({
+  folder: () => state.currentFolder,
+  isVisible: () => state.activeTab === "home" && !!state.currentFolder,
+  openFolder: (path) => openFolder(path),
+  label: (path) => folderLabel(path),
+  startClaudeIn: (path) => startClaude(path, []),
+  addToSidebar: (path) => addToSidebar(path),
+  hasSessionsIn: (path) => state.sessions.some((s) => samePath(s.cwd, path) || isInside(s.cwd, path)),
+  pathChanged: (oldPath, newPath) => pathChanged(oldPath, newPath),
+});
 
 /* ---------------- Pastas e conversas (barra lateral) ---------------- */
 
@@ -48,30 +60,37 @@ function renderFolders() {
   const ul = $("folder-list");
   ul.replaceChildren();
   for (const path of allFolders()) {
-    const remove = h(
-      "button",
-      {
-        class: "remove",
-        title: "Tirar da lista (a pasta não é apagada)",
-        onclick: (e) => {
-          e.stopPropagation();
-          removeFolder(path);
-        },
-      },
-      "✕",
-    );
     const active = state.currentFolder && samePath(path, state.currentFolder);
     ul.append(
       h(
         "li",
-        { class: `side-item${active ? " active" : ""}`, title: path, onclick: () => openFolder(path) },
+        {
+          class: `side-item${active ? " active" : ""}`,
+          title: `${path}\n(botão direito: mais opções)`,
+          "data-drop": path,
+          onclick: () => openFolder(path),
+          oncontextmenu: (e) => {
+            e.preventDefault();
+            folderMenu(path, e.clientX, e.clientY);
+          },
+        },
         "📁",
         h("div", { class: "label" }, h("div", { class: "title" }, folderLabel(path))),
-        remove,
       ),
     );
   }
   if (!ul.children.length) ul.append(h("li", { class: "side-empty" }, "Nenhuma pasta ainda."));
+}
+
+function folderMenu(path, x, y) {
+  showMenu(x, y, [
+    { icon: "📂", label: "Abrir", action: () => openFolder(path) },
+    { icon: "▶", label: "Iniciar Claude Code aqui", action: () => startClaude(path, []) },
+    { icon: "📁", label: "Nova pasta aqui dentro…", action: () => files.newFolder(path) },
+    { icon: "🔍", label: "Abrir no Explorador", action: () => invoke("open_path", { path }) },
+    "-",
+    { icon: "✕", label: "Tirar da lista (não apaga a pasta)", action: () => removeFolder(path) },
+  ]);
 }
 
 function renderSessions() {
@@ -82,7 +101,18 @@ function renderSessions() {
     ul.append(
       h(
         "li",
-        { class: "side-item", title: `${s.title}\n${s.cwd}`, onclick: () => resumeSession(s) },
+        {
+          class: "side-item",
+          title: `${s.title}\n${s.cwd}`,
+          onclick: () => resumeSession(s),
+          oncontextmenu: (e) => {
+            e.preventDefault();
+            showMenu(e.clientX, e.clientY, [
+              { icon: "💬", label: "Continuar esta conversa", action: () => resumeSession(s) },
+              { icon: "📂", label: "Abrir a pasta da conversa", action: () => openFolder(s.cwd) },
+            ]);
+          },
+        },
         "💬",
         h(
           "div",
@@ -110,53 +140,51 @@ async function refreshSessions() {
 async function addFolder() {
   const path = await open({ directory: true, title: "Escolha uma pasta" });
   if (!path) return;
-  if (!state.favorites.some((p) => samePath(p, path))) state.favorites.push(path);
-  state.hidden = state.hidden.filter((p) => !samePath(p, path));
-  save();
+  addToSidebar(path);
   openFolder(path);
 }
 
-/** Cria uma pasta dentro da pasta aberta, coloca na lista da esquerda e entra nela. */
-async function newFolder() {
-  const parent = state.currentFolder;
-  if (!parent) return;
-  let created = null;
-  await askText({
-    title: `Nova pasta dentro de "${folderLabel(parent)}"`,
-    placeholder: "Nome da pasta (ex.: Receitas)",
-    confirmLabel: "Criar pasta",
-    onSubmit: async (name) => {
-      try {
-        created = await invoke("create_dir", { parent, name });
-      } catch (err) {
-        return String(err);
-      }
-    },
-  });
-  if (!created) return;
-  if (!state.favorites.some((p) => samePath(p, created))) state.favorites.push(created);
+function addToSidebar(path) {
+  if (!state.favorites.some((p) => samePath(p, path))) state.favorites.push(path);
+  state.hidden = state.hidden.filter((p) => !samePath(p, path));
   save();
-  toast(`✔ Pasta "${baseName(created)}" criada`);
-  openFolder(created);
+  renderFolders();
 }
 
 function removeFolder(path) {
   state.favorites = state.favorites.filter((p) => !samePath(p, path));
   if (state.sessions.some((s) => samePath(s.cwd, path))) state.hidden.push(path);
   save();
-  if (state.currentFolder && samePath(state.currentFolder, path)) {
-    state.currentFolder = null;
-    renderHome();
-  }
   renderFolders();
+}
+
+/** Um arquivo/pasta foi renomeado, movido (newPath) ou apagado (null):
+ *  atualiza a barra lateral e a pasta aberta. */
+function pathChanged(oldPath, newPath) {
+  const remap = (p) => {
+    if (samePath(p, oldPath)) return newPath;
+    if (isInside(p, oldPath)) return newPath ? newPath + p.slice(oldPath.replace(/[\\/]+$/, "").length) : null;
+    return p;
+  };
+  state.favorites = state.favorites.map(remap).filter(Boolean);
+  state.hidden = state.hidden.map(remap).filter(Boolean);
+  if (state.currentFolder) {
+    const now = remap(state.currentFolder);
+    if (now !== state.currentFolder) {
+      state.currentFolder = now ?? parentDir(oldPath);
+      renderHome();
+    }
+  }
+  save();
+  refreshSessions();
 }
 
 /* ---------------- Tela da pasta ---------------- */
 
 function openFolder(path) {
+  if (!state.currentFolder || !samePath(path, state.currentFolder)) files.reset();
   state.currentFolder = path;
   activate("home");
-  renderHome();
   renderFolders();
 }
 
@@ -167,9 +195,13 @@ function renderHome() {
   if (!has) return;
   $("folder-name").textContent = folderLabel(state.currentFolder);
   $("folder-path").textContent = state.currentFolder;
-  $("go-up").disabled = !parentDir(state.currentFolder);
+  const up = parentDir(state.currentFolder);
+  $("go-up").disabled = !up;
+  // Dá para soltar arquivos no ⬆ para mandá-los para a pasta de cima.
+  if (up) $("go-up").dataset.drop = up;
+  else delete $("go-up").dataset.drop;
   renderFolderSessions();
-  renderFiles();
+  files.render();
 }
 
 function sessionsIn(path) {
@@ -180,8 +212,7 @@ function renderFolderSessions() {
   const list = sessionsIn(state.currentFolder);
   $("folder-sessions-block").hidden = list.length === 0;
   $("continue-claude").hidden = list.length === 0;
-  const ul = $("folder-sessions");
-  ul.replaceChildren(
+  $("folder-sessions").replaceChildren(
     ...list.slice(0, 8).map((s) =>
       h(
         "li",
@@ -189,37 +220,6 @@ function renderFolderSessions() {
         "💬",
         h("span", { class: "title" }, s.title),
         h("span", { class: "when" }, friendlyDate(s.modified)),
-      ),
-    ),
-  );
-}
-
-async function renderFiles() {
-  const folder = state.currentFolder;
-  const grid = $("file-grid");
-  let entries;
-  try {
-    entries = await invoke("list_dir", { path: folder });
-  } catch (err) {
-    grid.replaceChildren(h("div", { class: "file-empty" }, String(err)));
-    return;
-  }
-  if (folder !== state.currentFolder) return; // mudou de pasta enquanto carregava
-  if (!entries.length) {
-    grid.replaceChildren(h("div", { class: "file-empty" }, "Pasta vazia. Arraste arquivos para cá! 📥"));
-    return;
-  }
-  grid.replaceChildren(
-    ...entries.map((entry) =>
-      h(
-        "div",
-        {
-          class: "file",
-          title: entry.isDir ? "Clique duas vezes para entrar na pasta" : "Clique duas vezes para abrir",
-          ondblclick: () => (entry.isDir ? openFolder(entry.path) : invoke("open_path", { path: entry.path })),
-        },
-        h("div", { class: "icon" }, fileIcon(entry)),
-        h("div", { class: "name" }, entry.name),
       ),
     ),
   );
@@ -236,13 +236,12 @@ function activate(target) {
 }
 
 function renderTabs() {
-  const nav = $("tabs");
   const homeBtn = h(
     "button",
     { class: `tab${state.activeTab === "home" ? " active" : ""}`, onclick: () => activate("home") },
     "🏠 Início",
   );
-  nav.replaceChildren(
+  $("tabs").replaceChildren(
     homeBtn,
     ...state.tabs.map((tab) =>
       h(
@@ -283,8 +282,7 @@ async function openTab({ cwd, args, title, sessionId }) {
   renderTabs();
 }
 
-function startClaude(args) {
-  const cwd = state.currentFolder;
+function startClaude(cwd, args) {
   if (!cwd) return;
   openTab({ cwd, args, title: folderLabel(cwd) });
 }
@@ -296,42 +294,59 @@ function resumeSession(session) {
   openTab({ cwd: session.cwd, args: ["--resume", session.id], title: short, sessionId: session.id });
 }
 
-/* ---------------- Arrastar e soltar ---------------- */
-
-function dropTarget() {
-  if (state.activeTab !== "home") return state.activeTab.cwd;
-  return state.currentFolder;
-}
+/* ---------------- Arrastar arquivos de fora (Explorer) para o app ---------------- */
 
 async function setupDragDrop() {
   const overlay = $("drop-overlay");
+  let hovered = null;
+
+  /** Pasta embaixo do mouse (da grade ou da barra lateral), ou a pasta padrão. */
+  const targetAt = (position) => {
+    hovered?.classList.remove("drop-hover");
+    hovered = null;
+    if (position) {
+      const ratio = window.devicePixelRatio || 1;
+      const el = document.elementFromPoint(position.x / ratio, position.y / ratio)?.closest("[data-drop]");
+      if (el) {
+        hovered = el;
+        el.classList.add("drop-hover");
+        return el.dataset.drop;
+      }
+    }
+    return state.activeTab !== "home" ? state.activeTab.cwd : state.currentFolder;
+  };
+
   await getCurrentWebview().onDragDropEvent(async (event) => {
-    const { type } = event.payload;
+    const { type, position } = event.payload;
     if (type === "enter" || type === "over") {
-      const target = dropTarget();
+      const target = targetAt(position);
       $("drop-target").textContent = target ? folderLabel(target) : "— escolha uma pasta primeiro —";
       overlay.hidden = false;
-    } else if (type === "leave") {
-      overlay.hidden = true;
-    } else if (type === "drop") {
-      overlay.hidden = true;
-      const paths = event.payload.paths || [];
-      const target = dropTarget();
-      if (!paths.length) return;
-      if (!target) return toast("Escolha uma pasta na lista da esquerda antes de soltar arquivos.", true);
+      return;
+    }
+    overlay.hidden = true;
+    const target = type === "drop" ? targetAt(position) : null;
+    hovered?.classList.remove("drop-hover");
+    hovered = null;
+    if (type !== "drop") return;
 
-      if (state.activeTab !== "home") {
-        // Numa conversa: copia e já menciona os arquivos na mensagem.
-        await state.activeTab.addFiles(paths);
-        return;
-      }
-      try {
-        const names = await invoke("copy_into", { paths, dest: target });
-        toast(`✔ ${names.length === 1 ? `"${names[0]}" copiado` : `${names.length} arquivos copiados`} para ${folderLabel(target)}`);
-        renderFiles();
-      } catch (err) {
-        toast(String(err), true);
-      }
+    const paths = event.payload.paths || [];
+    if (!paths.length) return;
+    if (!target) return toast("Escolha uma pasta na lista da esquerda antes de soltar arquivos.", true);
+
+    // Numa conversa, soltando na pasta dela: copia e já menciona os arquivos na mensagem.
+    if (state.activeTab !== "home" && samePath(target, state.activeTab.cwd)) {
+      await state.activeTab.addFiles(paths);
+      return;
+    }
+    try {
+      const names = await invoke("copy_into", { paths, dest: target });
+      toast(
+        `✔ ${names.length === 1 ? `"${names[0]}" copiado` : `${names.length} arquivos copiados`} para ${folderLabel(target)}`,
+      );
+      if (state.currentFolder) files.render();
+    } catch (err) {
+      toast(String(err), true);
     }
   });
 }
@@ -339,6 +354,14 @@ async function setupDragDrop() {
 /* ---------------- Início ---------------- */
 
 async function init() {
+  // Sem o menu do navegador (Voltar, Inspecionar…) e sem recarregar a página por engano.
+  document.addEventListener("contextmenu", (e) => {
+    if (!e.target.closest("input, textarea")) e.preventDefault();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "F5" || (e.ctrlKey && e.key.toLowerCase() === "r")) e.preventDefault();
+  });
+
   const dirs = await invoke("known_dirs");
   state.home = dirs.home;
   if (!Array.isArray(state.favorites)) {
@@ -348,9 +371,8 @@ async function init() {
   }
 
   $("add-folder").addEventListener("click", addFolder);
-  $("start-claude").addEventListener("click", () => startClaude([]));
-  $("continue-claude").addEventListener("click", () => startClaude(["--continue"]));
-  $("new-folder").addEventListener("click", newFolder);
+  $("start-claude").addEventListener("click", () => startClaude(state.currentFolder, []));
+  $("continue-claude").addEventListener("click", () => startClaude(state.currentFolder, ["--continue"]));
   $("open-explorer").addEventListener("click", () => invoke("open_path", { path: state.currentFolder }));
   $("go-up").addEventListener("click", () => {
     const up = parentDir(state.currentFolder);
@@ -378,7 +400,7 @@ async function init() {
   setInterval(refreshSessions, 20000);
   window.addEventListener("focus", () => {
     refreshSessions();
-    if (state.activeTab === "home" && state.currentFolder) renderFiles();
+    if (state.activeTab === "home" && state.currentFolder) files.render();
   });
 }
 
