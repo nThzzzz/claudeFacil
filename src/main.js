@@ -3,7 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 import { ClaudeTab } from "./terminal.js";
-import { h, toast, baseName, parentDir, samePath, friendlyDate, fileIcon } from "./ui.js";
+import { h, toast, askText, baseName, parentDir, samePath, friendlyDate, fileIcon } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -114,6 +114,30 @@ async function addFolder() {
   state.hidden = state.hidden.filter((p) => !samePath(p, path));
   save();
   openFolder(path);
+}
+
+/** Cria uma pasta dentro da pasta aberta, coloca na lista da esquerda e entra nela. */
+async function newFolder() {
+  const parent = state.currentFolder;
+  if (!parent) return;
+  let created = null;
+  await askText({
+    title: `Nova pasta dentro de "${folderLabel(parent)}"`,
+    placeholder: "Nome da pasta (ex.: Receitas)",
+    confirmLabel: "Criar pasta",
+    onSubmit: async (name) => {
+      try {
+        created = await invoke("create_dir", { parent, name });
+      } catch (err) {
+        return String(err);
+      }
+    },
+  });
+  if (!created) return;
+  if (!state.favorites.some((p) => samePath(p, created))) state.favorites.push(created);
+  save();
+  toast(`✔ Pasta "${baseName(created)}" criada`);
+  openFolder(created);
 }
 
 function removeFolder(path) {
@@ -326,6 +350,7 @@ async function init() {
   $("add-folder").addEventListener("click", addFolder);
   $("start-claude").addEventListener("click", () => startClaude([]));
   $("continue-claude").addEventListener("click", () => startClaude(["--continue"]));
+  $("new-folder").addEventListener("click", newFolder);
   $("open-explorer").addEventListener("click", () => invoke("open_path", { path: state.currentFolder }));
   $("go-up").addEventListener("click", () => {
     const up = parentDir(state.currentFolder);

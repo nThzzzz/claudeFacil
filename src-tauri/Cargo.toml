@@ -1,6 +1,6 @@
 [package]
 name = "claude-facil"
-version = "0.1.0"
+version = "0.1.1"
 description = "Um jeito simples, por cliques, de usar o Claude Code"
 edition = "2021"
 

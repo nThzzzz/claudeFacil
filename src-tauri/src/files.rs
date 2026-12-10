@@ -160,6 +160,48 @@ fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Cria a pasta `name` dentro de `parent` e devolve o caminho completo dela.
+#[tauri::command(async)]
+pub fn create_dir(parent: String, name: String) -> Result<String, String> {
+    let name = name.trim();
+    validate_name(name)?;
+    let parent = PathBuf::from(parent);
+    if !parent.is_dir() {
+        return Err("A pasta onde você quer criar não existe mais.".into());
+    }
+    let target = parent.join(name);
+    if target.exists() {
+        return Err(format!("Já existe uma pasta ou arquivo chamado \"{name}\" aqui."));
+    }
+    fs::create_dir(&target).map_err(|e| format!("Não consegui criar a pasta: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+/// Regras de nome do Windows, com mensagens fáceis de entender.
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("Escreva um nome para a pasta.".into());
+    }
+    if let Some(c) = name.chars().find(|c| r#"<>:"/\|?*"#.contains(*c) || c.is_control()) {
+        return Err(format!("O nome não pode ter o caractere  {c}  — tente outro."));
+    }
+    if name.ends_with('.') {
+        return Err("O nome não pode terminar com ponto.".into());
+    }
+    if name.chars().count() > 200 {
+        return Err("Esse nome é comprido demais.".into());
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        return Err("Esse nome é reservado pelo Windows. Escolha outro.".into());
+    }
+    Ok(())
+}
+
 /// Abre uma pasta no Explorador, ou um arquivo no programa padrão dele.
 #[tauri::command]
 pub fn open_path(path: String) -> Result<(), String> {
@@ -203,6 +245,26 @@ mod tests {
         // Pasta para dentro dela mesma é recusada.
         let err = copy_into(vec![base.to_string_lossy().to_string()], dst.to_string_lossy().to_string());
         assert!(err.is_err());
+        fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn cria_pasta_e_recusa_nomes_ruins() {
+        let base = std::env::temp_dir().join("claude-facil-test-mkdir");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let parent = base.to_string_lossy().to_string();
+
+        let made = create_dir(parent.clone(), "  Receitas da Vó  ".into()).unwrap();
+        assert!(Path::new(&made).is_dir());
+        assert!(made.ends_with("Receitas da Vó"));
+
+        assert!(create_dir(parent.clone(), "Receitas da Vó".into()).is_err()); // já existe
+        for bad in ["", "   ", "a/b", "nota?", "fim.", "con", "COM1.txt", "lpt9"] {
+            assert!(create_dir(parent.clone(), bad.into()).is_err(), "deveria recusar {bad:?}");
+        }
+        assert!(create_dir(parent.clone(), "Contas 2026".into()).is_ok());
+        assert!(create_dir(parent, "COMPRAS".into()).is_ok()); // parece COMx, mas não é
         fs::remove_dir_all(&base).ok();
     }
 }

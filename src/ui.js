@@ -23,6 +23,60 @@ export function toast(message, isError = false) {
   setTimeout(() => el.remove(), isError ? 7000 : 3500);
 }
 
+/**
+ * Janelinha que pede um texto. `onSubmit(valor)` devolve uma mensagem de erro
+ * (a janela continua aberta mostrando o erro) ou nada (a janela fecha).
+ */
+export function askText({ title, placeholder = "", confirmLabel = "OK", onSubmit }) {
+  return new Promise((resolve) => {
+    const input = h("input", { type: "text", placeholder, spellcheck: "false" });
+    const error = h("div", { class: "modal-error", hidden: true });
+    const ok = h("button", { class: "primary", type: "submit" }, confirmLabel);
+    const cancel = h("button", { class: "secondary", type: "button" }, "Cancelar");
+
+    const close = (result) => {
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey, true);
+      resolve(result);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") close(null);
+    };
+
+    const form = h(
+      "form",
+      { class: "modal" },
+      h("h2", {}, title),
+      input,
+      error,
+      h("div", { class: "modal-actions" }, cancel, ok),
+    );
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      ok.disabled = true;
+      const message = await onSubmit(input.value);
+      ok.disabled = false;
+      if (message) {
+        error.textContent = message;
+        error.hidden = false;
+        input.focus();
+        input.select();
+      } else {
+        close(input.value);
+      }
+    });
+    cancel.addEventListener("click", () => close(null));
+
+    const backdrop = h("div", { class: "modal-backdrop" }, form);
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) close(null);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(backdrop);
+    input.focus();
+  });
+}
+
 /** Nome de arquivo pronto para colocar na mensagem (aspas se tiver espaço). */
 export function quoteName(name) {
   return /\s/.test(name) ? `"${name}"` : name;

@@ -13,6 +13,7 @@ pub fn run() {
             sessions::list_sessions,
             files::list_dir,
             files::copy_into,
+            files::create_dir,
             files::open_path,
             files::known_dirs,
             pty::check_claude,
