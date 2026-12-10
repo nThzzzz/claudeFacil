@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Claude Fácil</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <div class="brand"><span class="logo">✳</span> Claude Fácil</div>
+
+        <section class="side-section">
+          <h2>Minhas pastas</h2>
+          <ul id="folder-list" class="side-list"></ul>
+          <button id="add-folder" class="ghost">＋ Adicionar pasta</button>
+        </section>
+
+        <section class="side-section grow">
+          <h2>Conversas recentes</h2>
+          <ul id="session-list" class="side-list"></ul>
+        </section>
+      </aside>
+
+      <main>
+        <nav id="tabs">
+          <button class="tab active" data-tab="home">🏠 Início</button>
+        </nav>
+
+        <div id="banner" class="banner" hidden></div>
+
+        <section id="home-view" class="view">
+          <div id="empty-state" class="empty">
+            <div class="empty-icon">📁</div>
+            <h1>Olá! Escolha uma pasta para começar</h1>
+            <p>Clique em uma pasta na lista da esquerda, ou em <b>＋ Adicionar pasta</b>.</p>
+            <p>Para continuar uma conversa antiga, clique nela em <b>Conversas recentes</b>.</p>
+          </div>
+
+          <div id="folder-view" hidden>
+            <header class="folder-header">
+              <button id="go-up" class="icon-btn" title="Voltar para a pasta de cima">⬆</button>
+              <div class="folder-title">
+                <h1 id="folder-name"></h1>
+                <p id="folder-path"></p>
+              </div>
+              <button id="open-explorer" class="secondary">📂 Abrir no Explorador</button>
+            </header>
+
+            <div class="big-actions">
+              <button id="start-claude" class="primary big">▶ Iniciar Claude Code</button>
+              <button id="continue-claude" class="secondary big">↺ Continuar última conversa</button>
+            </div>
+
+            <div id="folder-sessions-block" hidden>
+              <h3>Conversas nesta pasta</h3>
+              <ul id="folder-sessions" class="card-list"></ul>
+            </div>
+
+            <h3>Arquivos nesta pasta</h3>
+            <p class="hint">💡 Arraste arquivos de outra pasta para cima desta janela para copiá-los para cá.</p>
+            <div id="file-grid" class="file-grid"></div>
+          </div>
+        </section>
+
+        <div id="term-views"></div>
+      </main>
+    </div>
+
+    <div id="drop-overlay" hidden>
+      <div class="drop-box">
+        <div class="drop-icon">📥</div>
+        <div>Solte aqui para copiar para</div>
+        <b id="drop-target"></b>
+      </div>
+    </div>
+
+    <div id="toasts"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
