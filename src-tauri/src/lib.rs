@@ -1,6 +1,7 @@
 mod files;
 mod pty;
 mod sessions;
+mod usage;
 
 use tauri::Manager;
 
@@ -20,6 +21,7 @@ pub fn run() {
             files::reveal_path,
             files::open_path,
             files::known_dirs,
+            usage::usage_stats,
             pty::check_claude,
             pty::pty_spawn,
             pty::pty_write,

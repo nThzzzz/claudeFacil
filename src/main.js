@@ -4,6 +4,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 import { ClaudeTab } from "./terminal.js";
 import { createFileManager } from "./filemanager.js";
+import { createUsageView } from "./usage.js";
+import { renderSettings } from "./settings.js";
 import { h, toast, showMenu, baseName, parentDir, samePath, isInside, friendlyDate } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +19,7 @@ const state = {
   currentFolder: null,
   /** @type {ClaudeTab[]} */
   tabs: [],
-  activeTab: "home", // "home" ou uma ClaudeTab
+  activeTab: "home", // "home", "usage", "settings" ou uma ClaudeTab
   home: null,
 };
 
@@ -36,6 +38,11 @@ const files = createFileManager({
   hasSessionsIn: (path) => state.sessions.some((s) => samePath(s.cwd, path) || isInside(s.cwd, path)),
   pathChanged: (oldPath, newPath) => pathChanged(oldPath, newPath),
 });
+
+const usage = createUsageView($("usage-view"), { folderLabel: (p) => folderLabel(p) });
+
+/** A aba ativa é uma conversa (e não Início/Uso/Configurações)? */
+const isConversation = (t) => t instanceof ClaudeTab;
 
 /* ---------------- Pastas e conversas (barra lateral) ---------------- */
 
@@ -230,19 +237,25 @@ function renderFolderSessions() {
 function activate(target) {
   state.activeTab = target;
   $("home-view").hidden = target !== "home";
+  $("usage-view").hidden = target !== "usage";
+  $("settings-view").hidden = target !== "settings";
   for (const tab of state.tabs) (tab === target ? tab.show() : tab.hide());
   renderTabs();
   if (target === "home") renderHome();
+  if (target === "usage") usage.show();
+  if (target === "settings") renderSettings($("settings-view"));
 }
 
 function renderTabs() {
-  const homeBtn = h(
-    "button",
-    { class: `tab${state.activeTab === "home" ? " active" : ""}`, onclick: () => activate("home") },
-    "🏠 Início",
+  const fixed = [
+    ["home", "🏠 Início"],
+    ["usage", "📊 Uso"],
+    ["settings", "⚙️ Configurações"],
+  ].map(([id, label]) =>
+    h("button", { class: `tab fixed${state.activeTab === id ? " active" : ""}`, onclick: () => activate(id) }, label),
   );
   $("tabs").replaceChildren(
-    homeBtn,
+    ...fixed,
     ...state.tabs.map((tab) =>
       h(
         "button",
@@ -313,7 +326,7 @@ async function setupDragDrop() {
         return el.dataset.drop;
       }
     }
-    return state.activeTab !== "home" ? state.activeTab.cwd : state.currentFolder;
+    return isConversation(state.activeTab) ? state.activeTab.cwd : state.currentFolder;
   };
 
   await getCurrentWebview().onDragDropEvent(async (event) => {
@@ -335,7 +348,7 @@ async function setupDragDrop() {
     if (!target) return toast("Escolha uma pasta na lista da esquerda antes de soltar arquivos.", true);
 
     // Numa conversa, soltando na pasta dela: copia e já menciona os arquivos na mensagem.
-    if (state.activeTab !== "home" && samePath(target, state.activeTab.cwd)) {
+    if (isConversation(state.activeTab) && samePath(target, state.activeTab.cwd)) {
       await state.activeTab.addFiles(paths);
       return;
     }
@@ -392,6 +405,7 @@ async function init() {
 
   renderFolders();
   renderSessions();
+  renderTabs();
   renderHome();
   await refreshSessions();
   await setupDragDrop();

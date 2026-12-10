@@ -6,6 +6,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { h, toast, quoteName } from "./ui.js";
+import { configFlags, configLabel } from "./settings.js";
 
 const KEYS = {
   enter: "\r",
@@ -63,13 +64,16 @@ export class ClaudeTab {
       tool("■ Parar", "Aperta Esc: interrompe o que o Claude está fazendo", () => this.send(KEYS.esc), "stop"),
       tool("📎 Anexar arquivo", "Copia um arquivo para esta pasta e menciona na mensagem", () => this.attach()),
       tool("🧹 Nova conversa", "Começa do zero nesta mesma pasta (/clear)", () => this.submit("/clear")),
+      tool("📊 Limite do plano", "Mostra quanto ainda resta do limite do seu plano (/usage)", () => this.submit("/usage")),
     ];
+    this.modelInfo = h("span", { class: "model-info", title: "Mude em ⚙️ Configurações" });
 
     const toolbar = h(
       "div",
       { class: "toolbar" },
       ...this.liveButtons,
       h("span", { class: "spacer" }),
+      this.modelInfo,
       tool("📂 Pasta", "Abrir esta pasta no Explorador", () => invoke("open_path", { path: this.cwd })),
       tool("A−", "Letra menor", () => this.zoom(-1)),
       tool("A+", "Letra maior", () => this.zoom(+1)),
@@ -124,9 +128,11 @@ export class ClaudeTab {
       }
     };
     try {
+      // Modelo e esforço escolhidos em Configurações.
+      this.modelInfo.textContent = configLabel();
       this.ptyId = await invoke("pty_spawn", {
         cwd: this.cwd,
-        args,
+        args: [...args, ...configFlags()],
         cols: this.term.cols,
         rows: this.term.rows,
         onEvent: channel,

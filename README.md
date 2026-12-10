@@ -9,6 +9,8 @@ Um jeito simples, **por cliques**, de usar o [Claude Code](https://docs.claude.c
 - 🖱️ **Arrastar dentro do app**: solte um arquivo em cima de uma pasta (na grade, na barra lateral ou no ⬆) para movê-lo; segurando **Ctrl**, copia.
 - 📥 **Arrastar e soltar**: arraste um arquivo de outra pasta para cima da janela e ele é copiado para a pasta escolhida. Se uma conversa estiver aberta, o nome do arquivo já entra na mensagem.
 - 🔘 **Botões grandes**: ✔ Confirmar, ▲▼ para escolher opções, ■ Parar, 📎 Anexar arquivo, 🧹 Nova conversa, A−/A+ para o tamanho da letra.
+- ⚙️ **Configurações**: escolha o modelo (Automático, Opus, Sonnet, Haiku, Fable) e o esforço (de Baixo a Máximo). Vale para as conversas abertas pelo app (`--model` / `--effort`), sem mexer nas configurações globais do Claude Code.
+- 📊 **Uso**: gráficos de tokens por dia (7/30/90 dias), por pasta e por modelo, com custo estimado equivalente na API, calculados a partir das conversas salvas no PC. O botão **📊 Limite do plano** numa conversa mostra o limite do plano (`/usage`).
 - ✍️ **Caixa de mensagem**: escreva com calma, use acentos, aperte Enter para enviar.
 
 O Claude Code continua rodando de verdade dentro do app (num terminal embutido). O app só deixa as ações mais fáceis de achar.
@@ -35,11 +37,14 @@ O Claude Code continua rodando de verdade dentro do app (num terminal embutido).
 src/                 interface (HTML/CSS/JS, sem framework)
   main.js            barra lateral, tela da pasta, abas, arrastar do Explorer
   filemanager.js     seleção, menu do botão direito, arrastar para mover, atalhos
+  settings.js        modelo e esforço
+  usage.js           tela de uso com gráficos SVG
   terminal.js        aba de conversa: xterm.js + botões + caixa de mensagem
   ui.js              utilitários
 src-tauri/src/
   sessions.rs        lê as conversas salvas do Claude Code
   files.rs           listar, criar, copiar, mover, renomear, Lixeira, Explorador
+  usage.rs           soma os tokens gravados nas conversas
   pty.rs             roda o `claude` num pseudo-terminal e repassa a saída
 ```
 

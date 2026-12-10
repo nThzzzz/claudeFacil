@@ -96,7 +96,7 @@ fn read_session(path: &Path) -> Option<Session> {
         }
         let Some(v) = parse(&line) else { continue };
         if cwd.is_none() {
-            cwd = v["cwd"].as_str().map(str::to_string);
+            cwd = v["cwd"].as_str().map(normalize_cwd);
         }
         let is_human_prompt = v["type"] == "user"
             && !v["isMeta"].as_bool().unwrap_or(false)
@@ -111,6 +111,18 @@ fn read_session(path: &Path) -> Option<Session> {
     let title = custom_title.or(summary).or(first_prompt)?;
     let cwd_exists = Path::new(&cwd).is_dir();
     Some(Session { id, cwd, title, modified, cwd_exists })
+}
+
+/// Alguns registros guardam a pasta no estilo Unix ("/c/Users/Ana"); no Windows,
+/// converte para "C:\\Users\\Ana" para a mesma pasta não aparecer duas vezes.
+pub fn normalize_cwd(cwd: &str) -> String {
+    let b = cwd.as_bytes();
+    if cfg!(windows) && b.len() >= 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && (b.len() == 2 || b[2] == b'/') {
+        let rest = cwd[2..].replace('/', "\\");
+        let rest = if rest.is_empty() { "\\".to_string() } else { rest };
+        return format!("{}:{}", (b[1] as char).to_ascii_uppercase(), rest);
+    }
+    cwd.to_string()
 }
 
 fn parse(line: &str) -> Option<Value> {
@@ -166,6 +178,15 @@ mod tests {
         assert_eq!(prompt_text(&content).as_deref(), Some("Organize minhas fotos"));
         assert_eq!(prompt_text(&json!("[Request interrupted by user]")), None);
         assert_eq!(prompt_text(&json!([{"type": "tool_result", "content": "x"}])), None);
+    }
+
+    #[test]
+    fn normaliza_pastas_estilo_unix() {
+        if cfg!(windows) {
+            assert_eq!(normalize_cwd("/c/Users/Ana/Receitas"), "C:\\Users\\Ana\\Receitas");
+            assert_eq!(normalize_cwd("/d"), "D:\\");
+        }
+        assert_eq!(normalize_cwd("C:\\Users\\Ana"), "C:\\Users\\Ana");
     }
 
     #[test]
